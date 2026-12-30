@@ -1,0 +1,66 @@
+
+name: Build OpenHealth iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install xcodegen
+          rustup target add aarch64-apple-ios
+          rustup target add aarch64-apple-ios-sim
+
+      - name: Build Rust core
+        run: bash apps/ios/build-xcframework.sh
+
+      - name: Generate Xcode project
+        working-directory: apps/ios/OuraApp
+        run: xcodegen generate --spec project-ci.yml
+
+      - name: Build unsigned iOS app
+        working-directory: apps/ios/OuraApp
+        run: |
+          xcodebuild archive \
+            -project OuraApp.xcodeproj \
+            -scheme OuraApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/OuraApp.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+
+          ditto \
+            apps/ios/OuraApp/build/OuraApp.xcarchive/Products/Applications/OuraApp.app \
+            "$RUNNER_TEMP/Payload/OuraApp.app"
+
+          cd "$RUNNER_TEMP"
+
+          zip -qry \
+            "$GITHUB_WORKSPACE/OpenHealth-unsigned.ipa" \
+            Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenHealth-iOS
+          path: OpenHealth-unsigned.ipa
+          if-no-files-found: error
